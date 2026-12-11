@@ -1,0 +1,302 @@
+import urllib.request
+import xml.etree.ElementTree as ET
+import json
+from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
+
+try:
+    from zoneinfo import ZoneInfo
+    CHILE_TZ = ZoneInfo("America/Santiago")
+except Exception:
+    CHILE_TZ = timezone(timedelta(hours=-3))
+
+FUENTES = [
+    ("Noticias", "https://news.google.com/rss/search?q=%22Deportes+Limache%22&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("Fichajes y Mercado", "https://news.google.com/rss/search?q=%22Deportes+Limache%22+(fichajes+OR+refuerzos+OR+renovacion+OR+mercado)&hl=es-419&gl=CL&ceid=CL:es-419"),
+    ("Partidos y Tabla", "https://news.google.com/rss/search?q=%22Deportes+Limache%22+(partido+OR+gol+OR+tabla+OR+fecha+OR+formacion)&hl=es-419&gl=CL&ceid=CL:es-419"),
+]
+
+def leer_rss(categoria, url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        xml_data = resp.read()
+    root = ET.fromstring(xml_data)
+    items = []
+    for item in root.findall("./channel/item")[:20]:
+        titulo = (item.findtext("title") or "").strip()
+        enlace = (item.findtext("link") or "").strip()
+        fecha_raw = item.findtext("pubDate") or ""
+        fuente_el = item.find("source")
+        medio = fuente_el.text.strip() if fuente_el is not None and fuente_el.text else "Prensa"
+
+        if f" - {medio}" in titulo:
+            titulo = titulo.replace(f" - {medio}", "")
+
+        try:
+            dt = parsedate_to_datetime(fecha_raw).astimezone(CHILE_TZ)
+            fecha_iso = dt.isoformat()
+            fecha_legible = dt.strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            fecha_iso = ""
+            fecha_legible = fecha_raw
+
+        items.append({
+            "categoria": categoria,
+            "titulo": titulo,
+            "medio": medio,
+            "enlace": enlace,
+            "fecha_iso": fecha_iso,
+            "fecha": fecha_legible
+        })
+    return items
+
+def main():
+    todas = []
+    vistos = set()
+    for categoria, url in FUENTES:
+        try:
+            for n in leer_rss(categoria, url):
+                clave = n["titulo"].lower()
+                if clave and clave not in vistos:
+                    vistos.add(clave)
+                    todas.append(n)
+        except Exception as e:
+            print(f"Error en {categoria}: {e}")
+
+    todas.sort(key=lambda x: x["fecha_iso"], reverse=True)
+
+    salida = {
+        "club": "Club Deportes Limache",
+        "actualizado": datetime.now(CHILE_TZ).strftime("%d/%m/%Y %H:%M hrs"),
+        "total": len(todas[:40]),
+        "noticias": todas[:40]
+    }
+
+    with open("datos.json", "w", encoding="utf-8") as f:
+        json.dump(salida, f, ensure_ascii=False, indent=2)
+    print(f"Actualizado con {salida['total']} noticias.")
+
+if __name__ == "__main__":
+    main()name: Actualizar Deportes Limache cada hora
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Ejecutar recolector
+        run: python actualizar.py
+
+      - name: Guardar noticias actualizadas
+        run: |
+          git config user.name "Bot Limache"
+          git config user.email "bot@limache.local"
+          git add datos.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Actualización horaria" && git push){
+  "name": "Deportes Limache 24/7",
+  "short_name": "CD Limache",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#101010",
+  "theme_color": "#c8102e",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23c8102e'/%3E%3Ctext x='50%25' y='56%25' dominant-baseline='middle' text-anchor='middle' font-size='260'%3E%F0%9F%8D%85%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ]
+}self.addEventListener('fetch', (event) => {
+  event.respondWith(fetch(event.request));
+});<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deportes Limache 24/7</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#c8102e" />
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #101010; color: #f5f5f5; padding-bottom: 75px; }
+    header {
+      background: linear-gradient(135deg, #c8102e, #6e0818);
+      padding: 16px; position: sticky; top: 0; z-index: 20;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.6);
+    }
+    header h1 { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 8px; }
+    .estado { font-size: 12px; opacity: 0.92; margin-top: 4px; }
+    .buscador-box { padding: 10px 16px 0; }
+    .buscador {
+      width: 100%; padding: 10px 14px; border-radius: 10px; border: 1px solid #333;
+      background: #1c1c1c; color: #fff; font-size: 14px; outline: none;
+    }
+    .filtros { display: flex; gap: 8px; overflow-x: auto; padding: 12px 16px; }
+    .btn {
+      background: #252525; color: #ddd; border: none; padding: 8px 14px;
+      border-radius: 20px; font-size: 13px; white-space: nowrap; cursor: pointer;
+    }
+    .btn.activo { background: #c8102e; color: #fff; font-weight: 700; }
+    .lista { padding: 4px 16px; display: flex; flex-direction: column; gap: 12px; }
+    .tarjeta { background: #1b1b1b; border-left: 4px solid #c8102e; border-radius: 10px; padding: 14px; }
+    .meta { font-size: 11px; color: #ff6b7d; font-weight: bold; text-transform: uppercase; margin-bottom: 6px; }
+    .titulo { font-size: 15px; font-weight: 600; line-height: 1.35; margin: 0 0 10px; color: #fff; text-decoration: none; display: block; }
+    .pie-tarjeta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #aaa; }
+    .wsp { background: #1e3a29; color: #5ee38c; text-decoration: none; padding: 4px 10px; border-radius: 14px; font-weight: 600; }
+    .seccion { display: none; padding: 16px; }
+    .seccion.activa { display: block; }
+    .card-info { background: #1b1b1b; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #2b2b2b; }
+    .card-info h3 { margin: 0 0 10px; color: #ff6b7d; font-size: 16px; }
+    .card-info p { margin: 6px 0; font-size: 14px; line-height: 1.45; color: #ddd; }
+    .accesos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .link-rapido {
+      background: #1f1f1f; border: 1px solid #333; color: #fff; text-decoration: none;
+      padding: 14px 10px; border-radius: 10px; font-size: 13px; text-align: center; font-weight: 600;
+    }
+    nav {
+      position: fixed; bottom: 0; left: 0; right: 0; background: #181818;
+      border-top: 1px solid #2e2e2e; display: flex; z-index: 30;
+    }
+    nav button {
+      flex: 1; background: none; border: none; color: #999; padding: 12px 6px;
+      font-size: 12px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    }
+    nav button.activo { color: #ff4d67; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🍅 Deportes Limache 24/7</h1>
+    <div class="estado" id="estado">Conectando con últimas noticias...</div>
+  </header>
+
+  <div id="tab-noticias" class="seccion activa" style="padding:0;">
+    <div class="buscador-box">
+      <input class="buscador" id="buscador" type="search" placeholder="🔍 Buscar jugador, partido, rival..." oninput="aplicarFiltros()" />
+    </div>
+    <div class="filtros">
+      <button class="btn activo" onclick="cambiarCat('Todas', this)">Todas</button>
+      <button class="btn" onclick="cambiarCat('Noticias', this)">Noticias</button>
+      <button class="btn" onclick="cambiarCat('Fichajes y Mercado', this)">Fichajes</button>
+      <button class="btn" onclick="cambiarCat('Partidos y Tabla', this)">Partidos</button>
+    </div>
+    <div class="lista" id="lista"></div>
+  </div>
+
+  <div id="tab-club" class="seccion">
+    <div class="card-info">
+      <h3>🏟️ Club de Deportes Limache</h3>
+      <p><b>Apodos:</b> Tomateros, Cerveceros, El Tomate Mecánico</p>
+      <p><b>Fundación:</b> 8 de noviembre de 2012</p>
+      <p><b>Presidente:</b> César Villegas</p>
+      <p><b>Director Técnico:</b> Víctor Rivero</p>
+      <p><b>Estadio local:</b> Municipal Lucio Fariña Fernández (Quillota)</p>
+    </div>
+    <div class="card-info">
+      <h3>🏆 Logros e Hitos</h3>
+      <p><b>2026:</b> 6° lugar en la Liga de Primera (43 pts) y clasificación histórica a la <b>Copa Sudamericana 2027</b>.</p>
+      <p><b>2025:</b> Subcampeón de la Copa Chile.</p>
+      <p><b>Ascensos:</b> Tercera B (2013), Tercera A (2020), Segunda División (2023) y Liguilla Primera B (2024).</p>
+    </div>
+  </div>
+
+  <div id="tab-links" class="seccion">
+    <div class="accesos">
+      <a class="link-rapido" href="https://www.deporteslimache.cl" target="_blank">🌐 Sitio Oficial</a>
+      <a class="link-rapido" href="https://www.campeonatochileno.cl" target="_blank">🏆 Tabla / Liga</a>
+      <a class="link-rapido" href="https://www.ticketplus.cl" target="_blank">🎟️ Entradas</a>
+      <a class="link-rapido" href="https://www.youtube.com/results?search_query=Deportes+Limache&sp=CAI%253D" target="_blank">▶️ Videos Hoy</a>
+      <a class="link-rapido" href="https://www.instagram.com/cdlimache" target="_blank">📸 Instagram</a>
+      <a class="link-rapido" href="https://www.google.com/search?q=Deportes+Limache&tbm=nws" target="_blank">📰 Google News</a>
+    </div>
+  </div>
+
+  <nav>
+    <button class="activo" onclick="verTab('noticias', this)"><span>📰</span>Noticias</button>
+    <button onclick="verTab('club', this)"><span>🍅</span>El Club</button>
+    <button onclick="verTab('links', this)"><span>🔗</span>Accesos</button>
+  </nav>
+
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+    let todas = [], catActual = 'Todas';
+
+    function esc(t) {
+      return String(t || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function verTab(id, btn) {
+      document.querySelectorAll('.seccion').forEach(s => s.classList.remove('activa'));
+      document.querySelectorAll('nav button').forEach(b => b.classList.remove('activo'));
+      document.getElementById('tab-' + id).classList.add('activa');
+      btn.classList.add('activo');
+    }
+
+    function cambiarCat(cat, btn) {
+      catActual = cat;
+      document.querySelectorAll('.btn').forEach(b => b.classList.remove('activo'));
+      btn.classList.add('activo');
+      aplicarFiltros();
+    }
+
+    function aplicarFiltros() {
+      const q = document.getElementById('buscador').value.toLowerCase().trim();
+      const filtradas = todas.filter(n => {
+        const okCat = catActual === 'Todas' || n.categoria === catActual;
+        const okTxt = !q || (n.titulo || '').toLowerCase().includes(q) || (n.medio || '').toLowerCase().includes(q);
+        return okCat && okTxt;
+      });
+      mostrar(filtradas);
+    }
+
+    function mostrar(lista) {
+      const cont = document.getElementById('lista');
+      if (!lista.length) {
+        cont.innerHTML = '<p style="text-align:center;color:#888;padding:20px;">No se encontraron noticias con ese filtro.</p>';
+        return;
+      }
+      cont.innerHTML = lista.map(n => {
+        const wsp = 'https://wa.me/?text=' + encodeURIComponent(n.titulo + ' - ' + n.enlace);
+        return `
+          <div class="tarjeta">
+            <div class="meta">${esc(n.medio)} · ${esc(n.categoria)}</div>
+            <a class="titulo" href="${esc(n.enlace)}" target="_blank">${esc(n.titulo)}</a>
+            <div class="pie-tarjeta">
+              <span>🕒 ${esc(n.fecha)}</span>
+              <a class="wsp" href="${wsp}" target="_blank">Compartir</a>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function cargar() {
+      try {
+        const res = await fetch('datos.json?t=' + Date.now());
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        todas = data.noticias || [];
+        document.getElementById('estado').textContent = 'Actualizado: ' + data.actualizado + ' · Cada 1 hr';
+        aplicarFiltros();
+      } catch {
+        document.getElementById('estado').textContent = 'Falta ejecutar "Run workflow" en GitHub Actions por primera vez.';
+      }
+    }
+    cargar();
+  </script>
+</body>
+</html>
